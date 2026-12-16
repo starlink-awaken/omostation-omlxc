@@ -5,6 +5,8 @@ requires = [
 build-backend = "hatchling.build"
 
 [project]
+classifiers = ["License :: OSI Approved :: MIT License", "Programming Language :: Python :: 3"]
+license = {text = "MIT"}
 name = "omlxc"
 version = "3.4.0"
 description = "Private local compute-hub control plane"
@@ -135,3 +137,6 @@ include = [
 pythonVersion = "3.13"
 typeCheckingMode = "strict"
 reportMissingTypeStubs = false
+
+[project.urls]
+Repository = "https://github.com/starlink-awaken/omostation-omlxc"
