@@ -2,11 +2,17 @@
 project: omlxc
 type: ssot
 owner: governance-team
-last_updated: 2026-09-06
-last-reviewed: 2026-09-18
+last_updated: 2026-12-16
+last-reviewed: 2026-12-16
 
 ---
 # omlxc
+
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![Contributing](https://img.shields.io/badge/TRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
+[![Security](https://img.shields.io/badge/security-policy-blue.svg)](SECURITY.md)
+[![Python](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/)
+[![uv](https://img.shields.io/badge/uv-package%20manager-purple.svg)](https://docs.astral.sh/uv/)
 
 `omlxc` is a private local compute hub. Version `3.4.0` (ADR-0433) provides a persistent
 `omlxcd` control/data plane, typed Unix-socket client, scriptable Typer CLI,
