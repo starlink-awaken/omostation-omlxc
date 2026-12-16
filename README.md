@@ -8,6 +8,8 @@ last-reviewed: 2026-12-16
 ---
 # omlxc
 
+🌐 [简体中文](README.zh.md)
+
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Contributing](https://img.shields.io/badge/TRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
 [![Security](https://img.shields.io/badge/security-policy-blue.svg)](SECURITY.md)
