@@ -16,7 +16,7 @@ lifecycle: entry
 > **Health**: See local CI and runtime probes
 > **SSOT**: 版本、VRAM 策略、模型健康登记以本项目 CI、运行时探针和 workspace governance SSOT 为准
 >
-> 系统全景参见：[`../../docs/PANORAMA.md`](../../docs/PANORAMA.md)
+> 系统全景参见：[`../../docs/PANORAMA.md`](https://github.com/starlink-awaken/omostation/blob/main/docs/PANORAMA.md)
 
 ---
 
