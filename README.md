@@ -53,6 +53,9 @@ omlxc daemon status
 omlxc doctor --direct --json
 ```
 
+
+> 📖 **上手**：[`docs/GUIDE.md`](docs/GUIDE.md) · ▶️ **可运行示例**：[`examples/`](examples/)
+
 ## Guided CLI quick start
 
 ```bash
