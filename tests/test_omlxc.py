@@ -29,22 +29,16 @@ def test_model_memory_admission_values_cover_measured_large_models():
     models = _load_models_config()["models"]
 
     assert all(float(model["size_gb"]) > 0 for model in models.values())
-    assert models["coding"]["size_gb"] >= 24
-    assert models["coding-fast"]["size_gb"] >= 28
-    assert models["coding-next"]["size_gb"] >= 52
-    assert models["reasoning"]["size_gb"] >= 30
-    assert models["mistral-medium-128b"]["size_gb"] >= 74
+    assert models["mythos-fast"]["size_gb"] >= 10
+    assert models["tts-chatterbox"]["size_gb"] >= 3
 
 
 def test_catalog_ids_are_qwen35_not_deepseek_v4(tmp_path):
-    """Logical IDs stay qwen-3.5-9b-*; DeepSeek is not a catalog name."""
+    """DeepSeek is not a catalog name; 现存键一律走 qwen 系别名。"""
     conf = _load_models_config()
     models = conf["models"]
     discarded = {"deepseek-v4-flash", "deepseek-v4-pro"}
-    canonical = {
-        "qwen-3.5-9b-flash": "coding/qwen-3.5-9b-flash",
-        "qwen-3.5-9b-pro": "coding/qwen-3.5-9b-pro",
-    }
+    canonical = {"mythos-fast": "reasoning/qwythos-9b-oq8-mtp"}
 
     assert discarded.isdisjoint(models)
     assert discarded.isdisjoint(conf["fallback"])
@@ -74,52 +68,51 @@ def test_catalog_ids_are_qwen35_not_deepseek_v4(tmp_path):
             "active_root": str(active),
             "models": {
                 "deepseek-v4-flash": {"alias": "coding/deepseek-v4-flash"},
-                "qwen-3.5-9b-flash": {"alias": "coding/qwen-3.5-9b-flash"},
+                "mythos-fast": {"alias": "reasoning/qwythos-9b-oq8-mtp"},
             },
         }
     )
     assert "deepseek-v4-flash" not in leftover
-    assert "qwen-3.5-9b-flash" in leftover
+    assert "mythos-fast" in leftover
 
 
 def test_mbp_first_tier_presets_and_embed_role():
-    """MBP 默认栈：常驻 mythos-fast+embedding，mid/chat 走 qwen-3.8-27b。"""
+    """MBP 默认栈：常驻 mythos-fast(+embedding 兜底)，coding/chat 走 Splash 档。"""
     conf = _load_models_config()
     assert conf["autopilot"]["resident"] == ["mythos-fast", "embedding"]
     assert conf["presets"]["fast"] == ["mythos-fast", "embedding"]
     assert conf["presets"]["coding"] == ["coding-next", "embedding"]
-    assert conf["presets"]["chat"] == ["qwen-3.8-27b", "embedding"]
+    assert conf["presets"]["chat"] == ["mythos-fast", "embedding"]
     assert conf["presets"]["dev"] == ["mythos-fast", "coding-next", "embedding"]
-    assert conf["models"]["embed-bge-m3"]["role"] == "embedding"
-    assert conf["models"]["qwen-3.8-27b"]["role"] == "chat"
-    assert "mid-local" in conf["models"]
-    assert "vision-large" in conf["models"]
+    assert conf["models"]["mythos-fast"]["role"] == "chat"
+    assert "embed-bge-m3" in conf["disabled"]
 
 
-def test_catalog_includes_qwen_38_27b(tmp_path):
+def test_catalog_includes_tts_chatterbox(tmp_path):
     conf = _load_models_config()
-    spec = conf["models"]["qwen-3.8-27b"]
-    assert spec["alias"] == "qwen-3.8-27b/current"
-    assert spec["role"] == "chat"
-    assert float(spec["size_gb"]) >= 12
-    assert spec["port"] == 8195
+    spec = conf["models"]["tts-chatterbox"]
+    assert spec["alias"] == "audio/chatterbox"
+    assert spec["engine"] == "mlx_audio"
+    assert spec["role"] == "tts"
+    assert float(spec["size_gb"]) >= 3
+    assert "port" not in spec
 
     cli = _load_cli()
     active = tmp_path / "models-active"
-    target = tmp_path / "weights" / "qwen-3.8-27b"
+    target = tmp_path / "weights" / "chatterbox"
     target.mkdir(parents=True)
-    link = active / "qwen-3.8-27b" / "current"
+    link = active / "audio" / "chatterbox"
     link.parent.mkdir(parents=True)
     link.symlink_to(target)
     wanted = cli._app_model_paths({**conf, "active_root": str(active)})
-    assert wanted["qwen-3.8-27b"] == str(target.resolve())
+    assert wanted["tts-chatterbox"] == str(target.resolve())
 
 
 def test_remote_lmstudio_policy_avoids_day_long_residency_and_gpu_oom():
     remotes = _load_models_config()["autopilot"]["remote_resident"]
     by_host = {entry["host"]: entry for entry in remotes if entry["engine"] == "lmstudio"}
 
-    macmini = by_host["100.99.210.78"]
+    macmini = by_host["100.64.110.118"]
     assert macmini["model"] == "gemma-4-e4b-it-mlx"
     assert "--ttl 3600" in macmini["lms_args"]
     assert "-c 16384" in macmini["lms_args"]
@@ -131,7 +124,7 @@ def test_remote_lmstudio_policy_avoids_day_long_residency_and_gpu_oom():
     assert "-c 8192" in y7000p["lms_args"]
     assert "--parallel 1" in y7000p["lms_args"]
 
-    ollama = next(entry for entry in remotes if entry["host"] == "100.99.210.78" and entry["engine"] == "ollama")
+    ollama = next(entry for entry in remotes if entry["host"] == "100.64.110.118" and entry["engine"] == "ollama")
     assert ollama["keep_alive_sec"] == 3600
     assert ollama["model"] == "qwen3.5:9b"
     oversized = {"google/gemma-4-26b-a4b-qat", "qwen/qwen3.6-27b", "qwen3.8-27b-mlx"}

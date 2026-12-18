@@ -365,8 +365,8 @@ def test_repository_legacy_json_migrates_read_only_with_expected_counts(tmp_path
     assert source.read_bytes() == before
     assert len(migrated.models) == len(legacy["models"])
     assert len(migrated.nodes) == 3
-    assert len(migrated.policies.fallbacks) == 23
-    assert len(migrated.policies.ollama_fallbacks) == 16
+    assert len(migrated.policies.fallbacks) == 6
+    assert len(migrated.policies.ollama_fallbacks) == 3
     assert migrated.policies.resident_models
     assert migrated.policies.memory_free_percent_floor is not None
     assert {model.id for model in migrated.models} == set(legacy["models"])
