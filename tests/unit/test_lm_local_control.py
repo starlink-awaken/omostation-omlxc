@@ -19,11 +19,14 @@
 
 from __future__ import annotations
 
+import asyncio
+import json
 from collections.abc import Iterable
 
 import httpx
 import pytest
 
+import omlxc.adapters.lmstudio as lmstudio_module
 from omlxc.adapters.lmstudio import LmStudioAdapter, ProcessOutput
 from omlxc.config.schema import BackendConfig, BackendKind
 from omlxc.daemon.composition import build_configured_adapter
@@ -258,11 +261,68 @@ async def test_local_control_makes_guarded_load_reachable() -> None:
     await adapter.list_models()
     await adapter.load_model("model-a")
 
-    # ⚠ `lms load <key> -y` —— `-y` 是**默认恒开**的（LmsLoadOptions.yes 默认 True），
-    # 否则非交互环境会挂在提示符上。
-    assert any(argv[1:3] == ("load", "model-a") for argv in calls), calls
-    assert any(argv[-1] == "-y" for argv in calls if argv[1:3] == ("load", "model-a")), calls
+    # 受控加载必须固定实例身份与单并发，避免多个调用各自生成 LM Studio 实例
+    # 或沿用全局 parallel 默认值放大 KV/运行内存。
+    load_calls = [argv for argv in calls if argv[1:3] == ("load", "model-a")]
+    assert len(load_calls) == 1, calls
+    load_call = load_calls[0]
+    assert load_call[load_call.index("--identifier") + 1] == lmstudio_module.stable_instance_identifier("model-a")
+    assert load_call[load_call.index("--parallel") + 1] == "1"
+    assert load_call[-1] == "-y", load_call
 
+
+
+@pytest.mark.asyncio
+async def test_concurrent_local_loads_share_a_cross_process_lock(tmp_path, monkeypatch) -> None:
+    """同一台本机的两个加载调用不能把一次 load 变成两个实例。"""
+    lock_path = tmp_path / "lms-load.lock"
+    monkeypatch.setattr(lmstudio_module, "_load_lock_path", lambda: lock_path, raising=False)
+    calls: list[tuple[str, ...]] = []
+    loaded = False
+    load_started = asyncio.Event()
+    release_load = asyncio.Event()
+
+    async def runner(argv: tuple[str, ...], timeout: float) -> ProcessOutput:
+        nonlocal loaded
+        del timeout
+        calls.append(argv)
+        if argv[-2:] == ("server", "status"):
+            return ProcessOutput(0, "", "The server is running on port 1234.")
+        if argv[-2:] == ("ps", "--json"):
+            rows = (
+                [{"modelKey": "model-a", "identifier": "model-a", "contextLength": 4096}]
+                if loaded
+                else []
+            )
+            return ProcessOutput(0, json.dumps(rows), "")
+        if argv[1:3] == ("load", "model-a"):
+            load_started.set()
+            await release_load.wait()
+            loaded = True
+            return ProcessOutput(0, "loaded", "")
+        raise AssertionError(argv)
+
+    adapter = LmStudioAdapter(
+        backend_id="lm",
+        base_url="http://127.0.0.1:1234",
+        lms_executable=LOCAL_EXECUTABLE,
+        local_control=True,
+        process_runner=runner,
+        transport=_transport(),
+    )
+
+    first = asyncio.create_task(adapter.load_model("model-a"))
+    await load_started.wait()
+    second = asyncio.create_task(adapter.load_model("model-a"))
+    await asyncio.sleep(0)
+    release_load.set()
+    results = await asyncio.gather(first, second)
+
+    loads = [argv for argv in calls if argv[1:3] == ("load", "model-a")]
+    assert len(loads) == 1, calls
+    assert sorted(result.status for result in results) == sorted(
+        (OperationStatus.SUCCEEDED, OperationStatus.UNCHANGED)
+    )
 
 # ── 配置层：loopback 才有本地控制 ───────────────────────────────────
 

@@ -710,9 +710,49 @@ async def test_http_chat_uses_only_openai_compatible_fields_and_filters_reasonin
     )
 
     payload = json.loads(requests[0].content)
-    assert set(payload) == {"model", "messages", "max_tokens", "temperature", "stream"}
+    # 2026-11-05: temperature 未显式设置时不再下发(默认 0.0 对 thinking 模型
+    # 是思考链吃光预算的配置, 见 test_chat_payload_omits_temperature_when_unset)。
+    assert set(payload) == {"model", "messages", "max_tokens", "stream"}
     assert result.content == "visible"
     assert "secret" not in result.model_dump_json()
+
+
+@pytest.mark.asyncio
+async def test_chat_payload_omits_temperature_when_unset() -> None:
+    # 2026-11-05: 默认 temperature=0.0 曾被无条件下发 —— thinking 模型(qwythos-1m)
+    # 在 temp=0 贪心解码下思考链吃光 max_tokens 预算, content 恒空 → 全链路 503
+    # "no visible content"(实测: temp=0.0 content='', temp=0.7 content='\n\nok')。
+    # 未显式要求温度时不下发该字段, 让服务端用模型默认。
+    requests: list[httpx.Request] = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"role": "assistant", "content": "ok"}, "finish_reason": "stop"}]},
+        )
+
+    adapter = LmStudioAdapter(backend_id="lm", base_url="http://127.0.0.1:1234", transport=httpx.MockTransport(handler))
+    await adapter.chat(
+        ChatRequest(
+            request_id="req-no-temp",
+            model="model-a",
+            messages=(ChatMessage(role="user", content="hello"),),
+        )
+    )
+    payload = json.loads(requests[0].content)
+    assert "temperature" not in payload
+
+    await adapter.chat(
+        ChatRequest(
+            request_id="req-temp",
+            model="model-a",
+            messages=(ChatMessage(role="user", content="hello"),),
+            temperature=0.3,
+        )
+    )
+    payload = json.loads(requests[1].content)
+    assert payload["temperature"] == 0.3
 
 
 @pytest.mark.asyncio

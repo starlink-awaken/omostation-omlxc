@@ -3,15 +3,23 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import re
+import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Mapping
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
 from typing import Literal, cast
 from urllib.parse import urlsplit
+
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - local control is unsupported on Windows.
+    fcntl = None  # type: ignore[assignment]
 
 import httpx
 from pydantic import Field, field_validator
@@ -69,6 +77,52 @@ _TIMEOUT = httpx.Timeout(connect=2.0, read=30.0, write=10.0, pool=2.0)
 _PROBE_CHAT_TIMEOUT = 5.0
 DEFAULT_PROCESS_OUTPUT_LIMIT = 1024 * 1024
 _UNSUPPORTED_STATUSES = frozenset({404, 405, 501})
+
+def stable_instance_identifier(model_id: str) -> str:
+    """Return a safe, deterministic LM Studio instance id for one model key."""
+    digest = hashlib.sha256(model_id.encode("utf-8")).hexdigest()[:16]
+    return f"omlxc-{digest}"
+
+
+def _load_lock_path() -> Path:
+    """Return the lock shared with the local-ops LM Studio loader."""
+    return Path.home() / ".local/state/aictl/lms-load.lock"
+
+
+def _acquire_load_lock(*, timeout_seconds: float = 5.0):
+    if fcntl is None:
+        raise RuntimeError("local LM Studio loading requires POSIX file locking")
+    path = _load_lock_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    handle = path.open("a+")
+    deadline = time.monotonic() + timeout_seconds
+    try:
+        while True:
+            try:
+                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return handle
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise TimeoutError("LM Studio load lock is busy") from None
+                time.sleep(0.1)
+    except BaseException:
+        handle.close()
+        raise
+
+
+def _release_load_lock(handle) -> None:
+    if fcntl is not None:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+    handle.close()
+
+
+@asynccontextmanager
+async def _local_load_lock():
+    handle = await asyncio.to_thread(_acquire_load_lock)
+    try:
+        yield
+    finally:
+        await asyncio.to_thread(_release_load_lock, handle)
 
 ControlAuthorizer = Callable[[str], Awaitable[None]]
 
@@ -951,6 +1005,40 @@ class LmStudioAdapter:
         idempotency_key: str | None,
         options: LmsLoadOptions,
     ) -> LifecycleResult:
+        if not self._local_control:
+            return await self._change_model_state_locked(
+                model_id,
+                load=load,
+                idempotency_key=idempotency_key,
+                options=options,
+            )
+        try:
+            async with _local_load_lock():
+                return await self._change_model_state_locked(
+                    model_id,
+                    load=load,
+                    idempotency_key=idempotency_key,
+                    options=options,
+                )
+        except (TimeoutError, RuntimeError) as error:
+            return self._lifecycle_failure(
+                model_id,
+                AdapterError(
+                    code=AdapterErrorCode.TIMEOUT if isinstance(error, TimeoutError) else AdapterErrorCode.UNSUPPORTED,
+                    message=f"local LM Studio load lock unavailable: {error}",
+                    retryable=True,
+                ),
+                idempotency_key=idempotency_key,
+            )
+
+    async def _change_model_state_locked(
+        self,
+        model_id: str,
+        *,
+        load: bool,
+        idempotency_key: str | None,
+        options: LmsLoadOptions,
+    ) -> LifecycleResult:
         try:
             validate_model_token(model_id)
         except ValueError:
@@ -1065,10 +1153,12 @@ class LmStudioAdapter:
             arguments.extend(("-c", str(options.context_length)))
         if options.parallel is not None:
             arguments.extend(("--parallel", str(options.parallel)))
+        else:
+            # Never inherit LM Studio's global parallel default for an automatic load.
+            arguments.extend(("--parallel", "1"))
         if options.ttl_seconds is not None:
             arguments.extend(("--ttl", str(options.ttl_seconds)))
-        if options.identifier is not None:
-            arguments.extend(("--identifier", options.identifier))
+        arguments.extend(("--identifier", options.identifier or stable_instance_identifier(model_id)))
         if options.yes:
             arguments.append("-y")
         return tuple(arguments)
@@ -1256,14 +1346,18 @@ class LmStudioAdapter:
     def _chat_payload(self, request: ChatRequest, *, stream: bool) -> dict[str, object]:
         # LM Studio has no stable cross-version wire knob for thinking-off.  Send only
         # OpenAI-compatible fields, then fail closed while filtering response reasoning.
-        return {
+        # 2026-11-05: temperature 仅在显式设置时下发 —— 默认 0.0 会让 thinking 模型
+        # (qwythos-1m)的思考链吃光 max_tokens, content 恒空 → "no visible content" 503。
+        payload: dict[str, object] = {
             "model": request.model,
             "messages": [self._message_payload(message) for message in request.messages],
             "max_tokens": request.max_tokens,
-            "temperature": request.temperature,
             "stream": stream,
             **tools_payload(request),
         }
+        if request.temperature is not None:
+            payload["temperature"] = request.temperature
+        return payload
 
     async def _ensure_loaded_before_http(self, model_id: str) -> AdapterError | None:
         """未加载的模型禁止裸 HTTP 直发 — 那会触发 LM Studio JIT 按全局

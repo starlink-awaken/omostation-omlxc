@@ -888,7 +888,9 @@ class OllamaAdapter:
             "think": False,
             "options": {
                 "num_predict": request.max_tokens,
-                "temperature": request.temperature,
+                # 2026-11-05: temperature 仅显式时下发(与 lmstudio.py 同因:
+                # 默认 0.0 对 thinking 模型是思考链吃光预算的配置)。
+                **({"temperature": request.temperature} if request.temperature is not None else {}),
                 # ⚠⚠⚠ **§5.73：上下文必须显式下发** ——
                 #   不给 `num_ctx` ⇒ ollama 用**它自己算的默认值**
                 #   ⇒ 实到与承诺脱钩，且**那台机器 VRAM 越大偏离越远**

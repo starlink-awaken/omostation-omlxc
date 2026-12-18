@@ -206,6 +206,32 @@ async def test_invalid_request_id_and_validation_errors_are_sanitized(
 
 
 @pytest.mark.asyncio
+async def test_validation_error_detail_is_field_scoped_and_sanitized(
+    transport: httpx.ASGITransport,
+) -> None:
+    # 2026-11-05: Hermes 长会话 422(19:38, 同分钟同模型有成功有失败)排查时,
+    # E100 只回 "request validation failed" 无字段细节, 只能考古日志。detail 带
+    # type/loc/msg 白名单; input/ctx 会回显请求内容(prompt/疑似密钥), 按脱敏契约剥离。
+    async with httpx.AsyncClient(transport=transport, base_url="http://omlxc") as client:
+        response = await client.post(
+            "/api/v1/routes/plan",
+            json={"model_id": "", "context_tokens": "not-an-int-secret-value"},
+        )
+
+    assert response.status_code == 422
+    payload = response.json()
+    detail = payload["error"]["detail"]
+    assert isinstance(detail, list) and detail
+    for item in detail:
+        assert set(item) == {"type", "loc", "msg"}
+    locs = [str(item["loc"]) for item in detail]
+    assert any("model_id" in loc for loc in locs)
+    assert any("context_tokens" in loc for loc in locs)
+    # 脱敏: 错误输入值不得回显
+    assert "not-an-int-secret-value" not in response.text
+
+
+@pytest.mark.asyncio
 async def test_control_queries_are_paginated_and_stably_shaped(
     transport: httpx.ASGITransport,
 ) -> None:

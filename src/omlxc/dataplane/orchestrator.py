@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import dataclasses
+import logging
 import math
 import time
 from collections.abc import AsyncGenerator, AsyncIterator, Callable
 from typing import Protocol
 
 import anyio
+
+_logger = logging.getLogger(__name__)
 
 from omlxc.autonomy import (
     PlacementOperationOutcome,
@@ -197,6 +200,14 @@ class DataPlaneOrchestrator:
                     error=self._timeout_error(),
                 )
             except Exception:
+                # 2026-11-05: 原实现把异常整个吞掉 —— 客户端只看到 503
+                # "local inference failed"/"backend_call_failed", daemon 日志里一行
+                # 都没有(实测: UDS openai 端点全 503, err.log 无记录, 根因完全被藏)。
+                # 与 app.py 2026-10-24 E900 修复同款: 这里必须留 traceback。
+                _logger.exception(
+                    "chat backend call failed on placement %s (request %s, model %s)",
+                    placement_id, request.request_id, request.model,
+                )
                 if self._circuit_breakers is not None:
                     self._circuit_breakers.record_failure(placement_id, now=self._monotonic())
                 return ChatExecution(
@@ -344,6 +355,11 @@ class DataPlaneOrchestrator:
                     error=self._timeout_error(),
                 )
             except Exception:
+                # 2026-11-05: 同 chat 分支 —— embedding 失败也必须留 traceback。
+                _logger.exception(
+                    "embedding backend call failed on placement %s (request %s, model %s)",
+                    placement_id, request.request_id, request.model,
+                )
                 return EmbeddingExecution(
                     request.request_id,
                     request.model,

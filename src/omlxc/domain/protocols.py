@@ -298,7 +298,10 @@ class ChatRequest(DomainModel):
     model: str = Field(min_length=1)
     messages: tuple[ChatMessage, ...] = Field(min_length=1)
     max_tokens: int = Field(default=64, gt=0)
-    temperature: float = Field(default=0.0, ge=0.0, le=2.0)
+    # 2026-11-05: 默认 None(此前 0.0)。temp=0 对 thinking 模型是"思考链吃光预算"
+    # 的配置(qwythos-1m 实测 content 恒空 → omlx 全链路 503)。未显式要求时不下发,
+    # 让各后端用模型默认温度; adapter 层负责省略该字段。
+    temperature: float | None = Field(default=None, ge=0.0, le=2.0)
     tools: tuple[ChatTool, ...] = Field(default=(), max_length=MAX_CHAT_TOOLS)
     tool_choice: ToolChoice | None = None
 

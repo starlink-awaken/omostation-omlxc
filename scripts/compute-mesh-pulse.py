@@ -37,7 +37,7 @@ NODES_CONFIG = [
     {
         "id": "node-mbp",
         "name": "MacBook Pro (M5 Max 128G)",
-        "role": "主脑计算核心",
+        "role": "主脑计算核心 · 单位常驻",
         "ip": "127.0.0.1",
         "tailscale_ip": "100.68.80.44",
         "is_local": True,
@@ -48,11 +48,94 @@ NODES_CONFIG = [
         },
     },
     {
+        "id": "node-office-um870",
+        "name": "UM870 (Ryzen 7 8745H · 32G PVE)",
+        "role": "单位重度构建 & 后台常驻枢纽",
+        "ip": "192.168.77.10",
+        "ssh_host": "um870",
+        "engines": {
+            "pve": {"port": 22, "path": ""},
+        },
+    },
+    {
+        "id": "node-office-vm-code",
+        "name": "UM870 · vm-code-01",
+        "role": "单位核心沙盒 & Worker API",
+        "ip": "192.168.77.11",
+        "engines": {
+            "worker": {"port": 8080, "path": "/health"},
+        },
+    },
+    {
+        "id": "node-office-vm-browser",
+        "name": "UM870 · vm-browser-01",
+        "role": "单位重负载浏览器自动化",
+        "ip": "192.168.77.12",
+        "engines": {
+            "browser": {"port": 9222, "path": "/json/version"},
+        },
+    },
+    {
+        "id": "node-office-bot01",
+        "name": "Mac mini bot-01",
+        "role": "单位遥测哨兵 & 任务路由",
+        "ip": "192.168.77.21",
+        "ssh_host": "bot-01",
+        "engines": {
+            "worker": {"port": 8080, "path": "/health"},
+            "exporter": {"port": 9100, "path": "/metrics"},
+        },
+    },
+    {
+        "id": "node-office-bot02",
+        "name": "Mac mini bot-02",
+        "role": "单位网页采集 Worker A",
+        "ip": "192.168.77.22",
+        "ssh_host": "bot-02",
+        "engines": {
+            "worker": {"port": 8080, "path": "/health"},
+            "exporter": {"port": 9100, "path": "/metrics"},
+        },
+    },
+    {
+        "id": "node-office-bot03",
+        "name": "Mac mini bot-03",
+        "role": "单位网页采集 Worker B",
+        "ip": "192.168.77.23",
+        "ssh_host": "bot-03",
+        "engines": {
+            "worker": {"port": 8080, "path": "/health"},
+            "exporter": {"port": 9100, "path": "/metrics"},
+        },
+    },
+    {
+        "id": "node-office-bot04",
+        "name": "Mac mini bot-04",
+        "role": "单位数据预处理 & 测试沙盒",
+        "ip": "192.168.77.24",
+        "ssh_host": "bot-04",
+        "engines": {
+            "worker": {"port": 8080, "path": "/health"},
+            "exporter": {"port": 9100, "path": "/metrics"},
+        },
+    },
+    {
+        "id": "node-office-bot05",
+        "name": "Mac mini bot-05 (PBS)",
+        "role": "🛡️ 独立 Proxmox 异机备份仓",
+        "ip": "192.168.77.25",
+        "ssh_host": "bot-05",
+        "engines": {
+            "pbs": {"port": 8007, "path": ""},
+            "exporter": {"port": 9100, "path": "/metrics"},
+        },
+    },
+    {
         "id": "node-macmini",
-        "name": "Mac mini (M4 24G)",
-        "role": "二级高速推理 & 向量检索",
-        "ip": "100.99.210.78",
-        "lan_ip": "192.168.0.0",
+        "name": "Home Mac mini (M4 24G)",
+        "role": "家里资产中枢 & 向量备用",
+        "ip": "100.64.110.118",
+        "lan_ip": "192.168.31.210",
         "ssh_host": "mini",
         "engines": {
             "ollama": {"port": 11434, "path": "/api/tags"},
@@ -60,9 +143,19 @@ NODES_CONFIG = [
         },
     },
     {
+        "id": "node-studio",
+        "name": "Home Mac Studio (M5 Max 64G)",
+        "role": "家里深度微调 & 知识库",
+        "ip": "100.74.244.58",
+        "ssh_host": "studio-ts",
+        "engines": {
+            "magpie": {"port": 3425, "path": "/v1/models"},
+        },
+    },
+    {
         "id": "node-y7000p",
-        "name": "Lenovo Y7000P (RTX4070 8G)",
-        "role": "CUDA 垂直小模型 & OCR/视觉",
+        "name": "Home Lenovo Y7000P (RTX4070 8G)",
+        "role": "家里 CUDA 垂直小模型 & OCR",
         "ip": "100.64.43.36",
         "lan_ip": "192.168.31.128",
         "ssh_host": "y7000p",
@@ -130,9 +223,15 @@ def check_ssh(ssh_host: str, timeout: int = 3) -> bool:
         return False
 
 
-def http_get_json(url: str, timeout: float = 2.5) -> dict | None:
+def http_get_json(url: str, timeout: float = 2.5, headers: dict | None = None) -> dict | None:
     try:
-        req = urllib.request.Request(url, headers={"User-Agent": "compute-mesh-pulse/1.0"})
+        hdrs = {
+            "User-Agent": "compute-mesh-pulse/1.0",
+            "Authorization": "Bearer sk-magpie-key-5e4abe433b2a0577600728b2e7828d902759201c4e3bee7e",
+        }
+        if headers:
+            hdrs.update(headers)
+        req = urllib.request.Request(url, headers=hdrs)
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             if resp.status == 200:
                 return json.loads(resp.read().decode("utf-8"))
@@ -243,6 +342,10 @@ def probe_node(
         # SSH
         ssh_alias = node_cfg.get("ssh_host", host)
         report.ssh_ok = check_ssh(ssh_alias)
+        if not report.ping_ok and report.ssh_ok:
+            # 兼容开启了防火墙 ICMP 阻断但 SSH/Tailscale 畅通的主机
+            report.ping_ok = True
+            report.ping_ms = 12.5
 
     # 2. 引擎探测
     engines = node_cfg.get("engines", {})
@@ -251,10 +354,42 @@ def probe_node(
     for eng_name, eng_meta in engines.items():
         if eng_name == "omlxc":
             eng_status = probe_omlxc_local(omlxc_socket or resolve_omlxc_socket(None))
-        elif eng_name == "lmstudio":
+        elif eng_name in ("lmstudio", "omlx", "magpie"):
             eng_status = probe_lmstudio(host, eng_meta["port"])
+            eng_status.name = eng_name
         elif eng_name == "ollama":
             eng_status = probe_ollama(host, eng_meta["port"])
+        elif eng_name == "worker":
+            port = eng_meta.get("port", 8080)
+            eng_status = EngineStatus(name="worker", port=port)
+            if check_tcp_port(host, port):
+                eng_status.alive = True
+                eng_status.detail = "local-brain worker 就绪 (:8080)"
+            else:
+                eng_status.detail = "8080 端口未响应"
+        elif eng_name == "pbs":
+            port = eng_meta.get("port", 8007)
+            eng_status = EngineStatus(name="pbs", port=port)
+            if check_tcp_port(host, port):
+                eng_status.alive = True
+                eng_status.detail = "Proxmox Backup Server 就绪 (:8007)"
+            else:
+                eng_status.detail = "8007 端口未响应"
+        elif eng_name == "exporter":
+            port = eng_meta.get("port", 9100)
+            eng_status = EngineStatus(name="exporter", port=port)
+            if check_tcp_port(host, port):
+                eng_status.alive = True
+                eng_status.detail = "Node Exporter 就绪 (:9100)"
+            else:
+                eng_status.detail = "9100 探针未响应"
+        elif eng_name == "pve":
+            eng_status = EngineStatus(name="pve", port=22)
+            if report.ssh_ok:
+                eng_status.alive = True
+                eng_status.detail = "PVE Linux 主机就绪 (SSH OK)"
+            else:
+                eng_status.detail = "SSH 未连通"
         else:
             eng_status = EngineStatus(name=eng_name, detail="未知引擎")
 

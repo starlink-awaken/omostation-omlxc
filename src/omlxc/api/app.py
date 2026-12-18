@@ -145,7 +145,9 @@ class OpenAIChatBody(ApiModel):
         le=1_000_000,
         validation_alias=AliasChoices("max_tokens", "max_completion_tokens"),
     )
-    temperature: float = Field(default=0.0, ge=0, le=2)
+    # 2026-11-05: 默认 None(此前 0.0)—— 客户端未显式要求温度时不强加 temp=0,
+    # thinking 模型在 temp=0 下思考链吃光 max_tokens, content 恒空(见 ChatRequest 注释)。
+    temperature: float | None = Field(default=None, ge=0, le=2)
     # 2026-08-25 OpenAI 标准兼容字段集: /openai/v1 端点的 ApiModel(extra=forbid)
     # 此前缺这些字段, OpenAI SDK 完整请求体(带 stop 等)直接 422 E100。
     # 显式接受并忽略未实现的推理差异(UDS 直连链路实测: temperature 在列
@@ -308,8 +310,26 @@ def create_app(
         return response
 
     @app.exception_handler(RequestValidationError)
-    async def validation_error(request: Request, _error: RequestValidationError) -> JSONResponse:
-        return _error_response(_request_id(request), 422, "E100", "request validation failed")
+    async def validation_error(request: Request, error: RequestValidationError) -> JSONResponse:
+        # 2026-11-05: 原实现只回 "request validation failed", 字段级细节全丢 ——
+        # Hermes 长会话 422(同分钟同模型有成功有失败)排查时只能考古日志。
+        # errors() 的 input/ctx 会回显请求内容(prompt/疑似密钥), 按脱敏契约
+        # (见 test_invalid_request_id_and_validation_errors_are_sanitized)只保留
+        # type/loc/msg 白名单。
+        sanitized = [
+            {"type": item.get("type"), "loc": item.get("loc"), "msg": item.get("msg")}
+            for item in error.errors()
+        ]
+        _logger.warning(
+            "request validation failed: %s %s (request id %s): %s",
+            request.method,
+            request.url.path,
+            _request_id(request),
+            sanitized,
+        )
+        return _error_response(
+            _request_id(request), 422, "E100", "request validation failed", detail=sanitized
+        )
 
     @app.exception_handler(JobConflictError)
     async def job_conflict(request: Request, _error: JobConflictError) -> JSONResponse:
@@ -724,12 +744,18 @@ def _success(
     )
 
 
-def _error_response(request_id: str, status: int, code: str, message: str) -> JSONResponse:
+def _error_response(
+    request_id: str, status: int, code: str, message: str, detail: Any = None
+) -> JSONResponse:
+    error_payload: dict[str, Any] = {"code": code, "message": message, "retryable": False}
+    if detail is not None:
+        # 2026-11-05: E100 字段级细节(脱敏白名单 type/loc/msg), 见 validation_error。
+        error_payload["detail"] = detail
     return JSONResponse(
         {
             "schema_version": SCHEMA_VERSION,
             "request_id": request_id,
-            "error": {"code": code, "message": message, "retryable": False},
+            "error": error_payload,
         },
         status_code=status,
         headers={"X-OMLXC-Request-ID": request_id},
