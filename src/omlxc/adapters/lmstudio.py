@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
-from typing import Literal, cast
+from typing import IO, Any, Literal, cast
 from urllib.parse import urlsplit
 
 try:
@@ -110,7 +110,7 @@ def _acquire_load_lock(*, timeout_seconds: float = 5.0):
         raise
 
 
-def _release_load_lock(handle) -> None:
+def _release_load_lock(handle: IO[Any]) -> None:
     if fcntl is not None:
         fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
     handle.close()
