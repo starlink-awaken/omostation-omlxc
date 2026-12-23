@@ -37,8 +37,8 @@ omlxcd = "omlxc.daemon:main"
 
 [project.optional-dependencies]
 mlx = [
-    "mlx>=0.32,<0.33",
-    "mlx-lm>=0.31.3,<0.32",
+    "mlx>=0.32,<0.34",
+    "mlx-lm>=0.31.3,<0.33",
 ]
 
 [dependency-groups]
